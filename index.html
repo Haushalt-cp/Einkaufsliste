@@ -208,8 +208,8 @@ function suchMuster(q) {
 }
 function passtSuche(text, muster) {
   if (!muster.length) return true;
-  const t = normText(text);
-  return muster.every(alternativen => alternativen.some(w => t.includes(w)));
+  const t = normText(text), tz = t.replace(/ /g, '');
+  return muster.every(alternativen => alternativen.some(w => t.includes(w) || tz.includes(w)));
 }
 
 /* ---------- Datenzugriff (Supabase REST) ---------- */
@@ -844,12 +844,17 @@ const datumKurz = iso => new Date(iso + 'T12:00').toLocaleDateString('de-CH', { 
 // Passender Vorratsartikel zu einer Aktion (Wortvergleich, alle Wörter des Artikels müssen vorkommen)
 function passenderArtikel(ak) {
   if (ak._match !== undefined) return ak._match;
-  const w = new Set(woerter(ak.name)), wl = [...w];
+  const w = new Set(woerter(ak.name));
+  // Auch zusammengezogene Nachbarwörter vergleichen: «Cherry-Tomaten» = «Cherrytomaten» = «Cherry Tomaten»
+  const roh = normText(ak.name).split(' ').filter(Boolean);
+  const wl = [...w];
+  for (let i = 0; i < roh.length; i++) for (let n = 2; n <= 3 && i + n <= roh.length; n++) wl.push(roh.slice(i, i + n).join(''));
   let best = null, bestScore = 0;
   for (const a of S.artikel) {
     const aw = woerter(a.name);
     if (!aw.length) continue;
-    const treffer = aw.filter(x => wl.some(y => wortPasst(x, y))).length;
+    const zus = normText(a.name).replace(/ /g, '');
+    const treffer = zus.length >= 3 && wl.some(y => wortPasst(zus, y)) ? aw.length : aw.filter(x => wl.some(y => wortPasst(x, y))).length;
     const score = treffer / aw.length + ((a.laeden || []).includes(ak.laden) ? 0.05 : 0);
     // Einwort-Artikel (z. B. «Honig») nur, wenn sie mindestens die Hälfte des Aktionsnamens ausmachen
     // («IP-Suisse Joghurt Honig & Baumnuss» ist kein Honig)
