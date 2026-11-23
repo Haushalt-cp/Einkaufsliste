@@ -829,7 +829,10 @@ function abschliessenDialog() {
 const STOPP = new Set(['m', 'classic', 'budget', 'mbudget', 'mclassic', 'denner', 'migros', 'lidl', 'coop', 'bio', 'naturaplan', 'de', 'la', 'le', 'und', 'mit', 'ohne', 'per', 'pro', 'stk', 'stuck', 'stueck', 'g', 'kg', 'ml', 'l', 'cl', 'x', 'er', 'pack', 'big', 'alle', 'qualite', 'suisse', 'schweizer', 'schweiz', 'swiss', 'aus']);
 const stamm = w => w.length > 5 ? w.replace(/(en|er|e|n|s)$/, '') : w;
 const woerter = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').split(' ')
-  .filter(w => w.length >= 3 && !STOPP.has(w) && !/^\d/.test(w)).map(stamm);
+  .filter(w => w.length >= 3 && !STOPP.has(w) && !/^\d/.test(w));
+// Artikelwort passt zu Aktionswort: gleich, Aktion hat zusätzliche Endung (Tomate → Tomaten),
+// oder Artikel ist nur die Mehrzahl (Nudeln → Nudel). Nicht: Paneer → «Pane» Maggia.
+const wortPasst = (art, ak) => art === ak || (stamm(art) === stamm(ak) && (ak.startsWith(art) || (art.startsWith(ak) && /^(n|s|en)$/.test(art.slice(ak.length)))));
 const heuteIso = () => new Date().toISOString().slice(0, 10);
 function aktiveAktionen() { const h = heuteIso(); return S.aktionen.filter(x => !x.gueltig_bis || x.gueltig_bis >= h); }
 const isoLokal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -841,12 +844,12 @@ const datumKurz = iso => new Date(iso + 'T12:00').toLocaleDateString('de-CH', { 
 // Passender Vorratsartikel zu einer Aktion (Wortvergleich, alle Wörter des Artikels müssen vorkommen)
 function passenderArtikel(ak) {
   if (ak._match !== undefined) return ak._match;
-  const w = new Set(woerter(ak.name));
+  const w = new Set(woerter(ak.name)), wl = [...w];
   let best = null, bestScore = 0;
   for (const a of S.artikel) {
     const aw = woerter(a.name);
     if (!aw.length) continue;
-    const treffer = aw.filter(x => w.has(x)).length;
+    const treffer = aw.filter(x => wl.some(y => wortPasst(x, y))).length;
     const score = treffer / aw.length + ((a.laeden || []).includes(ak.laden) ? 0.05 : 0);
     // Einwort-Artikel (z. B. «Honig») nur, wenn sie mindestens die Hälfte des Aktionsnamens ausmachen
     // («IP-Suisse Joghurt Honig & Baumnuss» ist kein Honig)
@@ -1550,7 +1553,7 @@ async function startMitSitzung(session, perLink) {
 }
 
 /* Menü oben rechts */
-const APP_VERSION = '2026-11-19a';
+const APP_VERSION = '2026-11-23a';
 function menue() {
   const admin = S.profil && S.profil.rolle === 'admin';
   const ov = dialog(`<h2>Menü</h2>
