@@ -824,24 +824,25 @@ function abschliessenDialog() {
   const ov = dialog(`<h2>Einkauf abschliessen?</h2>
     <p>${gekauft.length} Artikel abgehakt${offen ? `, ${offen} nicht abgehakt` : ''}.</p>
     ${bestandBuchung.length ? `<p>Der Bestand von ${bestandBuchung.length} Vorratsartikel${bestandBuchung.length > 1 ? 'n' : ''} wird um die gekaufte Menge erhöht.</p>` : ''}
-    ${offeneItems.length ? `<div class="field"><label>Sollen die ${offeneItems.length} nicht abgehakten Artikel für nächste Woche auf der Liste bleiben?</label>
-      <p class="sum">${offeneItems.slice(0, 12).map(i => esc(i.name)).join(', ')}${offeneItems.length > 12 ? ' …' : ''}</p>
-      <div class="opts"><label class="opt"><input type="radio" name="bleiben" value="ja">Ja, auf der Liste lassen</label>
-      <label class="opt"><input type="radio" name="bleiben" value="nein">Nein, entfernen</label></div>
-      <p class="sum">Bei «Nein» kommen Vorratsartikel unter dem Minimum trotzdem wieder auf die Liste, Routineartikel ab Montag.</p></div>` : ''}
-    <div class="err" id="aErr"></div>
+    ${offeneItems.length ? `<div class="field"><label>Nicht abgehakt – was soll nächste Woche auf der Liste bleiben?</label>
+      <p class="sum">Häkchen weg bei allem, was nicht übertragen werden soll.</p>
+      <p style="margin:4px 0"><button class="btn small" id="aAlle">Alle</button> <button class="btn small" id="aKeine">Keine</button></p>
+      <div class="card" style="max-height:40vh;overflow:auto">${offeneItems.map((i, n) => `<label class="row" style="cursor:pointer"><input type="checkbox" data-ueb="${n}" checked style="width:20px;height:20px;margin-right:10px">
+        <div class="main"><div class="name">${esc(i.name)}</div><div class="meta">${fmt(i.menge)} × · ${ladenPill(i.laden)}${i.p && i.p.nicht_erhaeltlich ? ' <span class="tag warn">nicht erhältlich</span>' : ''}</div></div></label>`).join('')}</div>
+      <p class="sum">Was nicht übertragen wird: Vorratsartikel unter dem Minimum kommen trotzdem wieder auf die Liste, Routineartikel ab Montag.</p></div>` : ''}
     <div class="actions"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="aOk">Abschliessen</button></div>`);
+  const boxen = [...ov.querySelectorAll('[data-ueb]')];
+  if (boxen.length) { $('#aAlle', ov).onclick = () => boxen.forEach(b => b.checked = true); $('#aKeine', ov).onclick = () => boxen.forEach(b => b.checked = false); }
   $('#aOk', ov).onclick = async () => {
-    const wahl = ov.querySelector('input[name=bleiben]:checked');
-    if (offeneItems.length && !wahl) return $('#aErr', ov).textContent = 'Bitte wählen, ob die nicht abgehakten Artikel auf der Liste bleiben.';
-    const behalten = offeneItems.length && wahl.value === 'ja';
+    const uebertragen = boxen.filter(b => b.checked).map(b => offeneItems[+b.dataset.ueb]);
+    const behalten = uebertragen.length > 0;
     $('#aOk', ov).disabled = true;
     try {
       for (const i of bestandBuchung) await S.api.artikelAendern(i.a.id, { bestand: i.a.bestand + gekaufteMenge(i) });
       await S.api.einkaufAbschliessen(S.einkauf.id);
       if (behalten) {
         const neu = await S.api.einkaufNeu().catch(async () => await S.api.offenerEinkauf());
-        for (const i of offeneItems) {
+        for (const i of uebertragen) {
           const laden = i.laden === OHNE_LADEN ? null : i.laden;
           await S.api.positionNeu(i.a
             ? { einkauf_id: neu.id, artikel_id: i.a.id, aufnehmen: true, menge_fix: i.menge, laden, bemerkung: (i.p && i.p.bemerkung) || null }
@@ -849,7 +850,7 @@ function abschliessenDialog() {
         }
       }
       ov.remove(); await laden();
-      toast(behalten ? `Einkauf abgeschlossen. ${offeneItems.length} offene Artikel sind auf der neuen Liste.` : 'Einkauf abgeschlossen. Neue Liste gestartet.');
+      toast(behalten ? `Einkauf abgeschlossen. ${uebertragen.length} Artikel ${uebertragen.length === 1 ? 'ist' : 'sind'} auf der neuen Liste.` : 'Einkauf abgeschlossen. Neue Liste gestartet.');
     } catch (e) { fehler(e); $('#aOk', ov).disabled = false; }
   };
 }
@@ -1598,7 +1599,7 @@ async function startMitSitzung(session, perLink) {
 }
 
 /* Menü oben rechts */
-const APP_VERSION = '2026-11-26c';
+const APP_VERSION = '2026-11-26d';
 function menue() {
   const admin = S.profil && S.profil.rolle === 'admin';
   const ov = dialog(`<h2>Menü</h2>
