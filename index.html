@@ -106,6 +106,7 @@
   .hinweis { border-radius: var(--radius); padding: 10px 12px; margin: 8px 0; font-size: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .hinweis.warn { background: var(--warn-soft); color: #7a1a14; }
   .hinweis.ok { background: var(--accent-soft); color: var(--accent); }
+  .hinweis.info { background: #ece8df; color: #4a4538; }
   .menge { font-weight: 700; color: var(--accent); }
   .row.vorrat { flex-wrap: wrap; }
   .row.vorrat .main { flex: 1 1 100%; }
@@ -288,7 +289,7 @@ function demoApi() {
     artikelNeu: o => { const a = Object.assign({ id: ++nid, aktiv: true, laeden: [], bemerkung: null }, o); A.push(a); return later(a); },
     artikelAendern: (id, o) => { const a = A.find(x => x.id === id); Object.assign(a, o); return later(a); },
     offenerEinkauf: () => later(E.find(e => !e.abgeschlossen_am) || null),
-    einkaufNeu: () => { const e = { id: ++nid, abgeschlossen_am: null }; E.push(e); return later(e); },
+    einkaufNeu: () => { const e = { id: ++nid, abgeschlossen_am: null, erstellt_am: new Date().toISOString() }; E.push(e); return later(e); },
     einkaufAbschliessen: id => { E.find(e => e.id === id).abgeschlossen_am = new Date().toISOString(); return later(null); },
     einkaufErledigt: (id, ja) => { const e = E.find(x => x.id === id); e.erledigt_am = ja ? new Date().toISOString() : null; return later(e); },
     positionen: eid => later(P.filter(p => p.einkauf_id === eid)),
@@ -384,9 +385,17 @@ const LISTEN_TEXT = { vorrat: 'im Vorrat', haeufig: 'häufig gekauft', sonstige:
 const listeVon = a => (a && a.liste) || (a && a.im_vorrat === false ? 'haeufig' : 'vorrat');
 const imVorrat = a => !!a && listeVon(a) === 'vorrat';
 const listeSetzen = l => ({ liste: l, im_vorrat: l === 'vorrat' });   // alte Spalte im_vorrat bleibt stimmig
+// Routine kommt erst ab dem Montag nach Start der Liste dazu (Liste am Donnerstag abgeschlossen → Routine ab Montag).
+// Davor gilt für Routineartikel nur «Nachkaufen», wenn sie unter dem Minimum sind.
+function routineAb() {
+  const d = new Date((S.einkauf && S.einkauf.erstellt_am) || Date.now());
+  d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + (8 - d.getDay()) % 7);
+  return d;
+}
+const routineAktiv = () => Date.now() >= routineAb().getTime();
 // Grundmenge ohne Wochenanpassung
 function grund(a) {
-  if (a.routine) return { menge: a.routine_menge || 0, grund: 'Routine' };
+  if (a.routine && routineAktiv()) return { menge: a.routine_menge || 0, grund: 'Routine' };
   if (imVorrat(a) && isNum(a.bestand) && isNum(a.mindestbestand) && a.bestand <= a.mindestbestand)
     return { menge: a.mindestbestand - a.bestand + 1, grund: 'Nachkaufen' };
   return { menge: 0, grund: '' };
@@ -500,6 +509,7 @@ function renderEinkaufen(main) {
   const offen = sichtbar.filter(i => !(i.p && i.p.gekauft)).length;
   const erledigt = S.einkauf && S.einkauf.erledigt_am;
   let html = admin ? hinweise(liste) : (erledigt ? `<div class="hinweis ok"><b>Als erledigt gemeldet.</b></div>` : '');
+  if (admin && !routineAktiv() && S.artikel.some(a => a.routine)) html += `<div class="hinweis info">Routineartikel kommen ab <b>${datumLang(isoLokal(routineAb()))}</b> auf die Liste.</div>`;
   if (admin) html += vorschlagBlock(liste);
   if (admin) html += `<input class="search" id="ekSuche" placeholder="Produkt suchen und auf die Liste setzen …" value="${esc(S.ekSuche)}" autocomplete="off" style="margin-top:6px">
     ${eq ? `<div id="ekErg" class="card" style="margin-top:8px"></div><p style="margin:6px 0 0;text-align:right"><button class="btn small" id="ekLeeren">Suche schliessen</button></p>` : ''}`;
@@ -810,17 +820,36 @@ function abschliessenDialog() {
   const { liste } = berechneListe();
   const gekauft = liste.filter(i => i.p && i.p.gekauft), offen = liste.length - gekauft.length;
   const bestandBuchung = gekauft.filter(i => imVorrat(i.a) && isNum(i.a.bestand));
+  const offeneItems = liste.filter(i => !(i.p && i.p.gekauft) && i.menge > 0);
   const ov = dialog(`<h2>Einkauf abschliessen?</h2>
     <p>${gekauft.length} Artikel abgehakt${offen ? `, ${offen} nicht abgehakt` : ''}.</p>
     ${bestandBuchung.length ? `<p>Der Bestand von ${bestandBuchung.length} Vorratsartikel${bestandBuchung.length > 1 ? 'n' : ''} wird um die gekaufte Menge erhöht.</p>` : ''}
-    <p class="sum">Nicht abgehakte Artikel erscheinen nächste Woche wieder, wenn sie noch fällig sind. Wochenanpassungen werden zurückgesetzt.</p>
+    ${offeneItems.length ? `<div class="field"><label>Sollen die ${offeneItems.length} nicht abgehakten Artikel für nächste Woche auf der Liste bleiben?</label>
+      <p class="sum">${offeneItems.slice(0, 12).map(i => esc(i.name)).join(', ')}${offeneItems.length > 12 ? ' …' : ''}</p>
+      <div class="opts"><label class="opt"><input type="radio" name="bleiben" value="ja">Ja, auf der Liste lassen</label>
+      <label class="opt"><input type="radio" name="bleiben" value="nein">Nein, entfernen</label></div>
+      <p class="sum">Bei «Nein» kommen Vorratsartikel unter dem Minimum trotzdem wieder auf die Liste, Routineartikel ab Montag.</p></div>` : ''}
+    <div class="err" id="aErr"></div>
     <div class="actions"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="aOk">Abschliessen</button></div>`);
   $('#aOk', ov).onclick = async () => {
+    const wahl = ov.querySelector('input[name=bleiben]:checked');
+    if (offeneItems.length && !wahl) return $('#aErr', ov).textContent = 'Bitte wählen, ob die nicht abgehakten Artikel auf der Liste bleiben.';
+    const behalten = offeneItems.length && wahl.value === 'ja';
     $('#aOk', ov).disabled = true;
     try {
       for (const i of bestandBuchung) await S.api.artikelAendern(i.a.id, { bestand: i.a.bestand + gekaufteMenge(i) });
       await S.api.einkaufAbschliessen(S.einkauf.id);
-      ov.remove(); await laden(); toast('Einkauf abgeschlossen. Neue Liste gestartet.');
+      if (behalten) {
+        const neu = await S.api.einkaufNeu().catch(async () => await S.api.offenerEinkauf());
+        for (const i of offeneItems) {
+          const laden = i.laden === OHNE_LADEN ? null : i.laden;
+          await S.api.positionNeu(i.a
+            ? { einkauf_id: neu.id, artikel_id: i.a.id, aufnehmen: true, menge_fix: i.menge, laden, bemerkung: (i.p && i.p.bemerkung) || null }
+            : { einkauf_id: neu.id, freitext: i.name, kategorie: i.p.kategorie, menge_fix: i.menge, laden, bemerkung: i.p.bemerkung || null });
+        }
+      }
+      ov.remove(); await laden();
+      toast(behalten ? `Einkauf abgeschlossen. ${offeneItems.length} offene Artikel sind auf der neuen Liste.` : 'Einkauf abgeschlossen. Neue Liste gestartet.');
     } catch (e) { fehler(e); $('#aOk', ov).disabled = false; }
   };
 }
@@ -1569,7 +1598,7 @@ async function startMitSitzung(session, perLink) {
 }
 
 /* Menü oben rechts */
-const APP_VERSION = '2026-11-26b';
+const APP_VERSION = '2026-11-26c';
 function menue() {
   const admin = S.profil && S.profil.rolle === 'admin';
   const ov = dialog(`<h2>Menü</h2>
