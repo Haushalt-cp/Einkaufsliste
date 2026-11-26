@@ -1560,8 +1560,8 @@ async function startMitSitzung(session, perLink) {
     S.modus = profil.rolle === 'einkauf' ? 'einkauf' : 'admin';
     if (session.user && session.user.email) store.set('einkauf-letzte-mail', session.user.email);
     const pwFehlt = !(session.user && session.user.user_metadata && session.user.user_metadata.pw_gesetzt);
-    // Einkauf: solange kein Passwort gesetzt ist, bei jedem Start danach fragen (nicht überspringbar)
-    if (pwFehlt && (perLink || profil.rolle === 'einkauf')) { $('#root').innerHTML = ''; return passwortDialog(true, laden, profil.rolle === 'einkauf'); }
+    // Nach Anmeldung per Mail-Link (und bei Rolle Einkauf bei jedem Start): Passwort festlegen, nicht überspringbar
+    if (pwFehlt && (perLink || profil.rolle === 'einkauf')) { $('#root').innerHTML = ''; return passwortDialog(true, laden, true); }
     laden();
   } catch (e) {
     $('#root').innerHTML = `<div class="setup"><h1>Keine Verbindung</h1><p>${esc(e.message)}</p><button class="btn primary" onclick="location.reload()">Nochmals versuchen</button></div>`;
@@ -1569,7 +1569,7 @@ async function startMitSitzung(session, perLink) {
 }
 
 /* Menü oben rechts */
-const APP_VERSION = '2026-11-26a';
+const APP_VERSION = '2026-11-26b';
 function menue() {
   const admin = S.profil && S.profil.rolle === 'admin';
   const ov = dialog(`<h2>Menü</h2>
