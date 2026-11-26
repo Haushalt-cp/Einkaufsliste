@@ -1430,7 +1430,7 @@ function dialog(inner) {
   const ov = document.createElement('div');
   ov.className = 'overlay';
   ov.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${inner}</div>`;
-  ov.addEventListener('click', e => { if (e.target === ov || e.target.closest('[data-close]')) ov.remove(); });
+  ov.addEventListener('click', e => { if (ov.dataset.fest) return; if (e.target === ov || e.target.closest('[data-close]')) ov.remove(); });
   document.body.appendChild(ov);
   return ov;
 }
@@ -1488,7 +1488,7 @@ function anmelden(meldung) {
     const { data, error } = await sb.auth.signInWithPassword({ email, password });
     if (error) {
       $('#lOk').disabled = false;
-      return $('#lErr').textContent = /invalid/i.test(error.message) ? 'E-Mail oder Passwort stimmt nicht. Noch kein Passwort? Dann unten den Anmelde-Link anfordern.'
+      return $('#lErr').textContent = /invalid/i.test(error.message) ? 'E-Mail oder Passwort stimmt nicht. Noch kein Passwort festgelegt? Dann unten den Anmelde-Link anfordern, im Mail auf den Link tippen und dort das Passwort festlegen.'
         : /rate|second/i.test(error.message) ? 'Zu viele Versuche. Bitte einige Minuten warten.' : 'Anmeldung fehlgeschlagen: ' + error.message;
     }
     store.set('einkauf-letzte-mail', email);
@@ -1508,16 +1508,17 @@ function anmelden(meldung) {
 }
 
 /* Passwort festlegen (nach Anmeldung per Link oder über das Menü) */
-function passwortDialog(nachLink, weiter) {
+function passwortDialog(nachLink, weiter, pflicht) {
   const ov = dialog(`<h2>${nachLink ? 'Passwort festlegen' : 'Passwort ändern'}</h2>
     <p class="sum">${nachLink ? 'Damit du nicht jedes Mal einen Link brauchst: Lege ein Passwort fest (mindestens 8 Zeichen). Danach meldest du dich in der App mit E-Mail und Passwort an und bleibst angemeldet.' : 'Mindestens 8 Zeichen.'}</p>
     <input type="text" autocomplete="username" value="${esc(S.profil ? S.profil.email : '')}" style="display:none">
     <input id="pw1" type="password" autocomplete="new-password" placeholder="Neues Passwort" style="width:100%;padding:12px;border:1.5px solid var(--line);border-radius:10px;margin-top:8px">
     <input id="pw2" type="password" autocomplete="new-password" placeholder="Passwort wiederholen" style="width:100%;padding:12px;border:1.5px solid var(--line);border-radius:10px;margin-top:8px">
     <div class="err" id="pwErr"></div>
-    <div class="actions"><button class="btn" id="pwSpaeter">${nachLink ? 'Später' : 'Abbrechen'}</button><button class="btn primary" id="pwOk">Speichern</button></div>`);
+    <div class="actions">${pflicht ? '' : `<button class="btn" id="pwSpaeter">${nachLink ? 'Später' : 'Abbrechen'}</button>`}<button class="btn primary" id="pwOk">Speichern</button></div>`);
   const zu = () => { ov.remove(); if (weiter) weiter(); };
-  $('#pwSpaeter', ov).onclick = zu;
+  if (!pflicht) $('#pwSpaeter', ov).onclick = zu;
+  else ov.dataset.fest = '1';   // nicht durch Tippen daneben schliessen
   $('#pwOk', ov).onclick = async () => {
     const a = $('#pw1', ov).value, b = $('#pw2', ov).value;
     if (a.length < 8) return $('#pwErr', ov).textContent = 'Bitte mindestens 8 Zeichen.';
@@ -1525,7 +1526,16 @@ function passwortDialog(nachLink, weiter) {
     $('#pwOk', ov).disabled = true;
     const { error } = await sb.auth.updateUser({ password: a, data: { pw_gesetzt: true } });
     if (error) { $('#pwOk', ov).disabled = false; return $('#pwErr', ov).textContent = /weak|short|length/i.test(error.message) ? 'Passwort zu schwach. Bitte ein längeres wählen.' : 'Speichern fehlgeschlagen: ' + error.message; }
-    toast('Passwort gespeichert. Ab jetzt in der App mit E-Mail und Passwort anmelden.');
+    if (nachLink) {
+      ov.remove();
+      const h = dialog(`<h2>Passwort gespeichert ✓</h2>
+        <p class="sum">Jetzt diese Seite schliessen und die App über das Symbol <b>«Einkauf»</b> auf dem Home-Bildschirm öffnen.</p>
+        <p class="sum">Dort einmal mit E-Mail und dem neuen Passwort anmelden. Danach bleibst du angemeldet und brauchst keine Mail mehr.</p>
+        <div class="actions"><button class="btn primary" id="pwWeiter">Verstanden</button></div>`);
+      $('#pwWeiter', h).onclick = () => { h.remove(); if (weiter) weiter(); };
+      return;
+    }
+    toast('Passwort gespeichert.');
     zu();
   };
 }
@@ -1550,7 +1560,8 @@ async function startMitSitzung(session, perLink) {
     S.modus = profil.rolle === 'einkauf' ? 'einkauf' : 'admin';
     if (session.user && session.user.email) store.set('einkauf-letzte-mail', session.user.email);
     const pwFehlt = !(session.user && session.user.user_metadata && session.user.user_metadata.pw_gesetzt);
-    if (perLink && pwFehlt) { $('#root').innerHTML = ''; return passwortDialog(true, laden); }
+    // Einkauf: solange kein Passwort gesetzt ist, bei jedem Start danach fragen (nicht überspringbar)
+    if (pwFehlt && (perLink || profil.rolle === 'einkauf')) { $('#root').innerHTML = ''; return passwortDialog(true, laden, profil.rolle === 'einkauf'); }
     laden();
   } catch (e) {
     $('#root').innerHTML = `<div class="setup"><h1>Keine Verbindung</h1><p>${esc(e.message)}</p><button class="btn primary" onclick="location.reload()">Nochmals versuchen</button></div>`;
@@ -1558,7 +1569,7 @@ async function startMitSitzung(session, perLink) {
 }
 
 /* Menü oben rechts */
-const APP_VERSION = '2026-11-23a';
+const APP_VERSION = '2026-11-26a';
 function menue() {
   const admin = S.profil && S.profil.rolle === 'admin';
   const ov = dialog(`<h2>Menü</h2>
