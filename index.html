@@ -808,8 +808,9 @@ function produktSuche(erg, roh, { neuZeichnen, leeren, schliessen, ohneFrueher }
   erg.innerHTML = h || '<div class="empty">Tippe einen Namen ein. Früher hinzugefügte Zusatzartikel erscheinen hier.</div>';
   erg.querySelectorAll('[data-art]').forEach(b => b.onclick = async () => {
     const a = artById(+b.dataset.art), p = posFor(a.id);
-    await setzePos({ a, p }, { aufnehmen: true, menge_fix: (p && p.menge_fix) || Math.max(1, grund(a).menge) });
-    toast(`«${a.name}» auf der Liste.`); if (neuZeichnen) neuZeichnen();
+    const ziel = await zielListeFragen(a); if (!ziel) return;
+    await setzePos({ a, p }, Object.assign({ aufnehmen: true, menge_fix: (p && p.menge_fix) || Math.max(1, grund(a).menge) }, ziel));
+    toast(`«${a.name}» auf der ${zielText(a, ziel.laden)}.`); if (neuZeichnen) neuZeichnen();
   });
   erg.querySelectorAll('[data-frueher]').forEach(b => b.onclick = () => {
     const f = frueher.find(x => x.freitext === b.dataset.frueher);
@@ -1253,20 +1254,45 @@ function unterMinBlock() {
   return `<details class="card untermin" open><summary>Unter Mindestbestand <span class="tag warn">${u.length}</span></summary><div class="rows">
     ${u.map(x => `<div class="row"><div class="main"><div class="name">${esc(x.a.name)}</div>
       <div class="meta">${x.a.standardladen ? ladenPill(x.a.standardladen) + ' ' : ''}Vorrat ${fmt(x.a.bestand)} · Min ${fmt(x.a.mindestbestand)}</div></div>
-      ${x.aufListe ? `<span class="tag">auf der ${istExtra(x.a.standardladen) ? 'Liste ' + EXTRA_NAME : 'Einkaufsliste'} ✓</span>` : `<button class="btn small primary" data-unterplus="${x.a.id}">+ ${fmt(x.fehlt)} auf ${istExtra(x.a.standardladen) ? 'Liste ' + EXTRA_NAME : 'Einkaufsliste'}</button>`}</div>`).join('')}
+      ${x.aufListe ? `<span class="tag">auf der ${zielText(x.a, posFor(x.a.id) && posFor(x.a.id).laden)} ✓</span>` : `<button class="btn small primary" data-unterplus="${x.a.id}">+ ${fmt(x.fehlt)} auf ${hatExtra(x.a) ? 'eine Liste …' : 'Einkaufsliste'}</button>`}</div>`).join('')}
     ${offen > 1 ? `<div class="row"><span class="main"></span><button class="btn small" id="unterAlle">Alle ${offen} auf die Einkaufsliste</button></div>` : ''}
   </div></details>`;
 }
+// Artikel aus Deutschland & Co.: fragen, ob auf den Wocheneinkauf oder die Liste «Deutschland & Co.».
+// Ergebnis: Objekt mit dem Feld laden für die Position (null = Standardladen), oder null bei Abbruch.
+function hatExtra(a) { return istExtra(a.standardladen) || (a.laeden || []).some(istExtra); }
+function zielListeFragen(a) {
+  if (!hatExtra(a)) return Promise.resolve({});
+  const woche = (istExtra(a.standardladen) ? null : a.standardladen) || (a.laeden || []).find(l => LAEDEN_WOCHE.includes(l)) || 'Migros';
+  const ext = istExtra(a.standardladen) ? a.standardladen : (a.laeden || []).find(istExtra);
+  return new Promise(resolve => {
+    const ov = dialog(`<h2>Auf welche Liste?</h2>
+      <p>«${esc(a.name)}» gibt es bei ${(a.laeden && a.laeden.length ? a.laeden : [a.standardladen]).filter(Boolean).map(esc).join(', ')}.</p>
+      <div class="actions" style="flex-direction:column;align-items:stretch">
+        <button class="btn primary" id="zWoche">Wocheneinkauf (${esc(woche)})</button>
+        <button class="btn" id="zExtra">${EXTRA_NAME} (${esc(ext)})</button>
+        <button class="btn" id="zAbbr">Abbrechen</button></div>`);
+    const fertig = v => { ov.remove(); resolve(v); };
+    $('#zWoche', ov).onclick = () => fertig({ laden: woche === a.standardladen ? null : woche });
+    $('#zExtra', ov).onclick = () => fertig({ laden: ext === a.standardladen ? null : ext });
+    $('#zAbbr', ov).onclick = () => fertig(null);
+  });
+}
+const zielText = (a, laden) => istExtra(laden || a.standardladen) ? `Liste ${EXTRA_NAME}` : 'Einkaufsliste';
+
 async function unterMinAufListe(artikel) {
-  for (const a of artikel) await setzePos({ a, p: posFor(a.id) }, { aufnehmen: true, menge_fix: Math.max(1, a.mindestbestand - a.bestand + 1) });
-  toast(artikel.length === 1 ? `«${artikel[0].name}» auf der Einkaufsliste.` : `${artikel.length} Artikel auf der Einkaufsliste.`);
+  for (const a of artikel) {
+    const ziel = await zielListeFragen(a); if (!ziel) continue;
+    await setzePos({ a, p: posFor(a.id) }, Object.assign({ aufnehmen: true, menge_fix: Math.max(1, a.mindestbestand - a.bestand + 1) }, ziel));
+  }
+  toast(artikel.length === 1 ? `«${artikel[0].name}» auf der ${zielText(artikel[0], posFor(artikel[0].id) && posFor(artikel[0].id).laden)}.` : `${artikel.length} Artikel auf die Listen gesetzt.`);
 }
 
 // Anzahl auf der aktuellen Einkaufsliste (direkt aus dem Vorrat änderbar)
 function listenMenge(a, liste) { const i = (liste || berechneListe().liste).find(x => x.a === a); return i ? i.menge : 0; }
 function listenZaehler(a) {
   const n = listenMenge(a);
-  const ziel = istExtra(a.standardladen) ? `Liste ${EXTRA_NAME}` : 'Einkaufsliste';
+  const p = posFor(a.id), ziel = n ? zielText(a, p && p.laden) : hatExtra(a) ? 'Liste' : 'Einkaufsliste';
   return `<div class="zaehler liste${n ? ' aktiv' : ''}"><span class="zlbl">${n ? `Auf der ${ziel}:` : `Auf die ${ziel}:`}</span>
     <button class="iconbtn" data-liste="-1" aria-label="Weniger auf die Einkaufsliste" ${n ? '' : 'disabled'}>−</button>
     <span class="lzahl">${n}</span>
@@ -1281,8 +1307,9 @@ async function aufListeAendern(a, d, liste) {
     await setzePos({ a, p }, automatisch ? { aufnehmen: false, menge_fix: null } : { aufnehmen: null, menge_fix: null, in_aktion: false });
     toast(`«${a.name}» von der Liste genommen.`);
   } else {
-    await setzePos({ a, p }, { aufnehmen: true, menge_fix: neu });
-    if (!alt) toast(`«${a.name}» auf der Liste (${neu}).`);
+    const ziel = alt ? {} : await zielListeFragen(a); if (!ziel) return;
+    await setzePos({ a, p }, Object.assign({ aufnehmen: true, menge_fix: neu }, ziel));
+    if (!alt) toast(`«${a.name}» auf der ${zielText(a, ziel.laden)} (${neu}).`);
   }
 }
 
@@ -1681,7 +1708,7 @@ async function startMitSitzung(session, perLink) {
 }
 
 /* Menü oben rechts */
-const APP_VERSION = '2026-11-27b';
+const APP_VERSION = '2026-11-27c';
 function menue() {
   const admin = S.profil && S.profil.rolle === 'admin';
   const ov = dialog(`<h2>Menü</h2>
