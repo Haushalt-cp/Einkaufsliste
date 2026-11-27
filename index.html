@@ -57,6 +57,12 @@
   .pill.Denner { background: var(--denner); } .pill.Migros { background: var(--migros); }
   .pill.Lidl { background: var(--lidl); color: #fff; } .pill.Coop { background: var(--coop); color: #fff; }
   .pill.Türkengeschäft { background: var(--tuerke); color: #fff; }
+  .pill.Deutschland { background: #222; color: #ffcc00; } .pill.Apotheke { background: #2e8b57; color: #fff; }
+  .pill.Online { background: #8e7cc3; color: #fff; } .pill.Jürg { background: #9fb3c8; color: #1f2a22; }
+  .tag.kiste { background: #e9e2f5; color: #4b3a75; }
+  .listenwahl { display: flex; gap: 6px; margin: 2px 0 8px; }
+  .listenwahl .chip { flex: 1; text-align: center; font-weight: 700; padding: 8px 10px; }
+  .listenwahl .chip.extra[aria-pressed="true"] { background: #222; border-color: #222; color: #ffcc00; }
   .tag { white-space: nowrap; font-size: 12px; padding: 1px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
   .tag.warn { background: var(--warn-soft); color: var(--warn); }
   .num { width: 58px; padding: 6px; border: 1.5px solid var(--line); border-radius: 8px; text-align: center; background: #fff; }
@@ -176,7 +182,12 @@ const SUPABASE_URL = 'https://xfwxgviomkamxqsfhvow.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_tSxo17j-CvZGLeO67zkTuw_oV5Kz8-L';
 const KEY_STORE = 'einkauf-app-schluessel';
 let sb = null;
-const LAEDEN = ['Denner', 'Migros', 'Lidl', 'Coop', 'Türkengeschäft'];
+// Wocheneinkauf-Läden; die übrigen landen auf der separaten Liste «Deutschland & Co.» (nicht im Wocheneinkauf)
+const LAEDEN_WOCHE = ['Denner', 'Migros', 'Lidl', 'Coop', 'Türkengeschäft'];
+const LAEDEN_EXTRA = ['Deutschland', 'Apotheke', 'Online', 'Jürg'];
+const LAEDEN = LAEDEN_WOCHE.concat(LAEDEN_EXTRA);
+const istExtra = l => LAEDEN_EXTRA.includes(l);
+const EXTRA_NAME = 'Deutschland & Co.';
 const OHNE_LADEN = 'Ohne Laden';
 const OHNE_KAT = 'Ohne Kategorie';
 
@@ -279,6 +290,9 @@ function demoApi() {
     { id: 6, name: 'Kohlrabi', laeden: ['Denner', 'Migros'], standardladen: null, nur_aktion: false, routine: true, routine_menge: 3, bestand: null, mindestbestand: null, kategorie: 'Brot & Frischware', bemerkung: null, aktiv: true },
     { id: 7, name: 'Blumenkohl', laeden: ['Denner', 'Migros'], standardladen: 'Migros', nur_aktion: true, routine: false, routine_menge: null, bestand: null, mindestbestand: null, kategorie: null, bemerkung: null, aktiv: true, liste: 'haeufig' },
     { id: 8, name: 'Bananen', laeden: ['Migros', 'Denner'], standardladen: 'Migros', nur_aktion: false, routine: false, routine_menge: null, bestand: null, mindestbestand: null, kategorie: 'Früchte und Gemüse', bemerkung: null, aktiv: true, liste: 'haeufig' },
+    { id: 10, name: 'Tagescreme', laeden: ['Deutschland'], standardladen: 'Deutschland', nur_aktion: false, routine: false, routine_menge: null, bestand: 1, mindestbestand: 1, kategorie: 'Pflege/Kosmetik', bemerkung: null, aktiv: true, liste: 'vorrat', kiste: 'Kiste 2' },
+    { id: 11, name: 'Waschmittel', laeden: ['Migros'], standardladen: 'Migros', nur_aktion: false, routine: false, routine_menge: null, bestand: 4, mindestbestand: 1, kategorie: 'Waschen/Haushalt', bemerkung: null, aktiv: true, liste: 'vorrat', kiste: 'Kiste 5' },
+    { id: 12, name: 'Binden gross', laeden: ['Deutschland'], standardladen: 'Deutschland', nur_aktion: false, routine: false, routine_menge: null, bestand: 15, mindestbestand: 1, kategorie: 'Pflege/Kosmetik', bemerkung: null, aktiv: true, liste: 'vorrat', kiste: 'Kiste 7' },
     { id: 9, name: 'Safran', laeden: ['Migros'], standardladen: 'Migros', nur_aktion: false, routine: false, routine_menge: null, bestand: null, mindestbestand: null, kategorie: 'Sonstiges', bemerkung: null, aktiv: true, liste: 'sonstige' },
   ];
   let E = []; let P = [];
@@ -329,7 +343,7 @@ function demoApi() {
 /* ---------- Zustand ---------- */
 const S = {
   api: null, artikel: [], einkauf: null, pos: [], frueher: [],
-  tab: 'einkaufen', vListe: 'vorrat', suche: '', filter: 'alle', laden: 'alle', ekLaden: 'alle', ekSuche: '', aktionen: [], akLaden: 'Denner', akWoche: 0, akSuche: '', akFilter: 'alle', akOffen: new Set(),
+  tab: 'einkaufen', ekListe: store.get('einkauf-ek-liste') === 'extra' ? 'extra' : 'woche', vGruppe: store.get('einkauf-v-gruppe') === 'kiste' ? 'kiste' : 'kategorie', vListe: 'vorrat', suche: '', filter: 'alle', laden: 'alle', ekLaden: 'alle', ekSuche: '', aktionen: [], akLaden: 'Denner', akWoche: 0, akSuche: '', akFilter: 'alle', akOffen: new Set(),
 };
 const posFor = id => S.pos.find(p => p.artikel_id === id);
 const artById = id => S.artikel.find(a => a.id === id);
@@ -500,21 +514,31 @@ const gekaufteMenge = i => (i.p && i.p.menge_gekauft != null) ? i.p.menge_gekauf
 
 function renderEinkaufen(main) {
   const admin = S.modus !== 'einkauf';
-  const { liste, entfernt } = berechneListe();
-  const weitere = LAEDEN.concat([OHNE_LADEN]).filter(l => !['Migros', 'Denner'].includes(l) && liste.some(i => i.laden === l));
-  const reiter = [['alle', 'Gesamt'], ['Migros', 'Migros'], ['Denner', 'Denner']].concat(weitere.map(l => [l, l]));
+  const alles = berechneListe();
+  const extra = S.ekListe === 'extra';
+  // Zwei Listen: Wocheneinkauf und «Deutschland & Co.» (Läden ausserhalb des Wocheneinkaufs, eigener Rhythmus)
+  const liste = alles.liste.filter(i => istExtra(i.laden) === extra);
+  const entfernt = alles.entfernt.filter(i => istExtra(i.laden) === extra);
+  const nExtra = alles.liste.filter(i => istExtra(i.laden) && !(i.p && i.p.gekauft)).length;
+  const nWoche = alles.liste.filter(i => !istExtra(i.laden) && !(i.p && i.p.gekauft)).length;
+  const weitere = (extra ? LAEDEN_EXTRA : LAEDEN_WOCHE.concat([OHNE_LADEN]).filter(l => !['Migros', 'Denner'].includes(l))).filter(l => liste.some(i => i.laden === l));
+  const reiter = [['alle', 'Gesamt']].concat(extra ? [] : [['Migros', 'Migros'], ['Denner', 'Denner']]).concat(weitere.map(l => [l, l]));
   if (!reiter.some(r => r[0] === S.ekLaden)) S.ekLaden = 'alle';
   const eq = admin ? S.ekSuche.trim() : '';
   const sichtbar = liste.filter(i => S.ekLaden === 'alle' || i.laden === S.ekLaden);
   const offen = sichtbar.filter(i => !(i.p && i.p.gekauft)).length;
   const erledigt = S.einkauf && S.einkauf.erledigt_am;
-  let html = admin ? hinweise(liste) : (erledigt ? `<div class="hinweis ok"><b>Als erledigt gemeldet.</b></div>` : '');
-  if (admin && !routineAktiv() && S.artikel.some(a => a.routine)) html += `<div class="hinweis info">Routineartikel kommen ab <b>${datumLang(isoLokal(routineAb()))}</b> auf die Liste.</div>`;
-  if (admin) html += vorschlagBlock(liste);
+  let html = `<div class="listenwahl" role="group" aria-label="Liste wählen">
+    <button class="chip" data-ekl="woche" aria-pressed="${!extra}">Wocheneinkauf (${nWoche})</button>
+    <button class="chip extra" data-ekl="extra" aria-pressed="${extra}">${EXTRA_NAME} (${nExtra})</button></div>`;
+  if (extra) html += `<div class="hinweis info">Separate Liste für ${LAEDEN_EXTRA.join(', ')}. Läuft unabhängig vom Wocheneinkauf und bleibt bestehen, bis die Sachen gekauft sind.</div>`;
+  if (!extra) html += admin ? hinweise(liste) : (erledigt ? `<div class="hinweis ok"><b>Als erledigt gemeldet.</b></div>` : '');
+  if (admin && !extra && !routineAktiv() && S.artikel.some(a => a.routine)) html += `<div class="hinweis info">Routineartikel kommen ab <b>${datumLang(isoLokal(routineAb()))}</b> auf die Liste.</div>`;
+  if (admin && !extra) html += vorschlagBlock(liste);
   if (admin) html += `<input class="search" id="ekSuche" placeholder="Produkt suchen und auf die Liste setzen …" value="${esc(S.ekSuche)}" autocomplete="off" style="margin-top:6px">
     ${eq ? `<div id="ekErg" class="card" style="margin-top:8px"></div><p style="margin:6px 0 0;text-align:right"><button class="btn small" id="ekLeeren">Suche schliessen</button></p>` : ''}`;
   html += `<div class="chips" role="group" aria-label="Liste wählen">${reiter.map(([k, t]) => `<button class="chip" data-r="${esc(k)}" aria-pressed="${S.ekLaden === k}">${esc(t)} (${liste.filter(i => k === 'alle' || i.laden === k).length})</button>`).join('')}</div>`;
-  if (!sichtbar.length) html += `<div class="card"><div class="empty">${admin ? 'Noch nichts auf der Liste. Routineartikel und Artikel unter dem Minimum erscheinen automatisch. Mit «+ Hinzufügen» oder im Reiter Aktionen kommt mehr dazu.' : 'Keine Artikel auf dieser Liste.'}</div></div>`;
+  if (!sichtbar.length) html += `<div class="card"><div class="empty">${extra ? 'Nichts auf dieser Liste. Artikel aus Deutschland, Apotheke, Online oder von Jürg erscheinen hier automatisch, wenn sie unter dem Minimum sind, oder über «+ Hinzufügen».' : admin ? 'Noch nichts auf der Liste. Routineartikel und Artikel unter dem Minimum erscheinen automatisch. Mit «+ Hinzufügen» oder im Reiter Aktionen kommt mehr dazu.' : 'Keine Artikel auf dieser Liste.'}</div></div>`;
   const g = gruppiere(sichtbar, i => i.laden);
   for (const l of LAEDEN.concat([OHNE_LADEN])) {
     const its = g.get(l); if (!its) continue;
@@ -527,7 +551,14 @@ function renderEinkaufen(main) {
       ${entfernt.map(i => `<div class="row"><div class="main"><div class="name">${esc(i.name)}</div><div class="meta">${ladenPill(i.laden)}</div></div>
       <button class="btn small" data-zurueck="${i.a.id}">Zurückholen</button></div>`).join('')}</div></details>`;
   }
-  html += `<p class="sum" style="margin-top:14px">${offen} noch offen.${admin ? ' «Einkauf abschliessen» bucht die gekauften Mengen in den Vorrat und startet die nächste Liste.' : ''}</p>
+  const nGekauft = liste.filter(i => i.p && i.p.gekauft).length;
+  if (extra) html += `<p class="sum" style="margin-top:14px">${offen} noch offen. Was gekauft ist, abhaken und dann «Gekauftes in den Vorrat buchen»: Der Bestand wird erhöht, die Artikel verschwinden von dieser Liste.</p>
+    <div class="footer-actions">
+      ${admin ? `<button class="btn" id="exportListe">Liste als Text kopieren</button>` : ''}
+      ${admin ? `<button class="btn primary" id="extraBuchen" ${nGekauft ? '' : 'disabled'}>Gekauftes in den Vorrat buchen${nGekauft ? ` (${nGekauft})` : ''}</button>` : ''}
+    </div>
+    ${admin ? '<button class="btn primary fab" id="hinzu">+ Hinzufügen</button>' : ''}`;
+  else html += `<p class="sum" style="margin-top:14px">${offen} noch offen.${admin ? ' «Einkauf abschliessen» bucht die gekauften Mengen in den Vorrat und startet die nächste Liste. Die Liste «' + EXTRA_NAME + '» bleibt dabei bestehen.' : ''}</p>
     <div class="footer-actions">
       ${admin ? `<button class="btn" id="exportListe">Liste als Text kopieren</button>
         <button class="btn primary" id="abschliessen" ${liste.length ? '' : 'disabled'}>Einkauf abschliessen</button>`
@@ -536,6 +567,8 @@ function renderEinkaufen(main) {
     ${admin ? '<button class="btn primary fab" id="hinzu">+ Hinzufügen</button>' : ''}`;
   main.innerHTML = html;
 
+  main.querySelectorAll('[data-ekl]').forEach(b => b.onclick = () => { S.ekListe = b.dataset.ekl; S.ekLaden = 'alle'; store.set('einkauf-ek-liste', S.ekListe); render(); });
+  const xb = $('#extraBuchen'); if (xb) xb.onclick = () => extraBuchen(liste);
   main.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { S.ekLaden = b.dataset.r; render(); });
   const es = $('#ekSuche');
   if (es) es.oninput = () => { S.ekSuche = es.value; const pos = es.selectionStart; render(); const n = $('#ekSuche'); n.focus(); n.setSelectionRange(pos, pos); };
@@ -568,10 +601,10 @@ function renderEinkaufen(main) {
     main.querySelectorAll('[data-kopieren]').forEach(b => b.onclick = () => kopiereText(textListe(liste.filter(i => i.laden === b.dataset.kopieren))));
     const ab = $('#hAbschliessen'); if (ab) ab.onclick = abschliessenDialog;
     $('#exportListe').onclick = () => kopiereText(textListe(liste));
-    $('#abschliessen').onclick = abschliessenDialog;
+    const abs = $('#abschliessen'); if (abs) abs.onclick = abschliessenDialog;
     $('#hinzu').onclick = () => hinzufuegenDialog();
-    verdrahteVorschlaege(main, liste);
-  } else {
+    if (!extra) verdrahteVorschlaege(main, liste);
+  } else if (!extra) {
     $('#erledigt').onclick = async () => {
       try { S.einkauf = await S.api.einkaufErledigt(S.einkauf.id, !erledigt); } catch (e) { fehler(e); }
       render(); if (!erledigt) toast('Einkauf als erledigt gemeldet.');
@@ -633,6 +666,7 @@ function vorschlaege(liste) {
       const p = posFor(a.id); if (p && p.aufnehmen === false) continue;
       e.a = a; e.name = a.name; e.laden = a.standardladen || e.laden;
     }
+    if (istExtra(e.laden)) continue;   // Deutschland & Co. nicht im Wocheneinkauf vorschlagen
     e.faellig = e.seitTagen / e.intervall;
     out.push(e);
   }
@@ -816,8 +850,39 @@ function zusatzDialog(name, kat, laden, danach) {
   };
 }
 
+// Laden, auf dessen Liste eine Position steht
+const posLaden = p => p.laden || (p.artikel_id && artById(p.artikel_id) ? artById(p.artikel_id).standardladen : null);
+const extraPositionen = () => S.pos.filter(p => istExtra(posLaden(p)));
+// Positionen der Liste «Deutschland & Co.» in den neuen Wocheneinkauf übernehmen (die Liste läuft unabhängig weiter)
+async function extraUebertragen(neuId) {
+  for (const p of extraPositionen()) {
+    await S.api.positionNeu({ einkauf_id: neuId, artikel_id: p.artikel_id, freitext: p.freitext, kategorie: p.kategorie, menge_anpassung: p.menge_anpassung || 0,
+      menge_fix: p.menge_fix, laden: p.laden, aufnehmen: p.aufnehmen, gekauft: !!p.gekauft, nicht_erhaeltlich: !!p.nicht_erhaeltlich,
+      in_aktion: !!p.in_aktion, menge_gekauft: p.menge_gekauft, bemerkung: p.bemerkung });
+  }
+}
+// Gekaufte Artikel der Liste «Deutschland & Co.» in den Vorrat buchen und von der Liste nehmen
+function extraBuchen(liste) {
+  const gekauft = liste.filter(i => i.p && i.p.gekauft);
+  if (!gekauft.length) return;
+  const buchung = gekauft.filter(i => imVorrat(i.a) && isNum(i.a.bestand));
+  const ov = dialog(`<h2>Gekauftes buchen?</h2>
+    <p>${gekauft.length} Artikel abgehakt. ${buchung.length ? `Der Bestand von ${buchung.length} Vorratsartikel${buchung.length > 1 ? 'n' : ''} wird erhöht:` : ''}</p>
+    ${buchung.length ? `<div class="card">${buchung.map(i => `<div class="row"><div class="main"><div class="name">${esc(i.name)}</div><div class="meta">${fmt(i.a.bestand)} → ${fmt(i.a.bestand + gekaufteMenge(i))}</div></div></div>`).join('')}</div>` : ''}
+    <p class="sum">Die gekauften Artikel verschwinden von der Liste «${EXTRA_NAME}». Nicht abgehakte bleiben drauf.</p>
+    <div class="actions"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="xOk">Buchen</button></div>`);
+  $('#xOk', ov).onclick = async () => {
+    $('#xOk', ov).disabled = true;
+    try {
+      for (const i of buchung) Object.assign(i.a, await S.api.artikelAendern(i.a.id, { bestand: i.a.bestand + gekaufteMenge(i) }));
+      for (const i of gekauft) { await S.api.positionLoeschen(i.p.id); S.pos = S.pos.filter(p => p !== i.p); }
+      ov.remove(); toast(`${gekauft.length} Artikel gebucht.`); render();
+    } catch (e) { fehler(e); $('#xOk', ov).disabled = false; }
+  };
+}
+
 function abschliessenDialog() {
-  const { liste } = berechneListe();
+  const liste = berechneListe().liste.filter(i => !istExtra(i.laden));
   const gekauft = liste.filter(i => i.p && i.p.gekauft), offen = liste.length - gekauft.length;
   const bestandBuchung = gekauft.filter(i => imVorrat(i.a) && isNum(i.a.bestand));
   const offeneItems = liste.filter(i => !(i.p && i.p.gekauft) && i.menge > 0);
@@ -835,13 +900,14 @@ function abschliessenDialog() {
   if (boxen.length) { $('#aAlle', ov).onclick = () => boxen.forEach(b => b.checked = true); $('#aKeine', ov).onclick = () => boxen.forEach(b => b.checked = false); }
   $('#aOk', ov).onclick = async () => {
     const uebertragen = boxen.filter(b => b.checked).map(b => offeneItems[+b.dataset.ueb]);
-    const behalten = uebertragen.length > 0;
+    const behalten = uebertragen.length > 0, mitExtra = extraPositionen().length > 0;
     $('#aOk', ov).disabled = true;
     try {
       for (const i of bestandBuchung) await S.api.artikelAendern(i.a.id, { bestand: i.a.bestand + gekaufteMenge(i) });
       await S.api.einkaufAbschliessen(S.einkauf.id);
-      if (behalten) {
+      if (behalten || mitExtra) {
         const neu = await S.api.einkaufNeu().catch(async () => await S.api.offenerEinkauf());
+        await extraUebertragen(neu.id);
         for (const i of uebertragen) {
           const laden = i.laden === OHNE_LADEN ? null : i.laden;
           await S.api.positionNeu(i.a
@@ -1186,7 +1252,7 @@ function unterMinBlock() {
   return `<details class="card untermin" open><summary>Unter Mindestbestand <span class="tag warn">${u.length}</span></summary><div class="rows">
     ${u.map(x => `<div class="row"><div class="main"><div class="name">${esc(x.a.name)}</div>
       <div class="meta">${x.a.standardladen ? ladenPill(x.a.standardladen) + ' ' : ''}Vorrat ${fmt(x.a.bestand)} · Min ${fmt(x.a.mindestbestand)}</div></div>
-      ${x.aufListe ? '<span class="tag">auf der Einkaufsliste ✓</span>' : `<button class="btn small primary" data-unterplus="${x.a.id}">+ ${fmt(x.fehlt)} auf Einkaufsliste</button>`}</div>`).join('')}
+      ${x.aufListe ? `<span class="tag">auf der ${istExtra(x.a.standardladen) ? 'Liste ' + EXTRA_NAME : 'Einkaufsliste'} ✓</span>` : `<button class="btn small primary" data-unterplus="${x.a.id}">+ ${fmt(x.fehlt)} auf ${istExtra(x.a.standardladen) ? 'Liste ' + EXTRA_NAME : 'Einkaufsliste'}</button>`}</div>`).join('')}
     ${offen > 1 ? `<div class="row"><span class="main"></span><button class="btn small" id="unterAlle">Alle ${offen} auf die Einkaufsliste</button></div>` : ''}
   </div></details>`;
 }
@@ -1199,7 +1265,8 @@ async function unterMinAufListe(artikel) {
 function listenMenge(a, liste) { const i = (liste || berechneListe().liste).find(x => x.a === a); return i ? i.menge : 0; }
 function listenZaehler(a) {
   const n = listenMenge(a);
-  return `<div class="zaehler liste${n ? ' aktiv' : ''}"><span class="zlbl">${n ? 'Auf der Einkaufsliste:' : 'Auf die Einkaufsliste:'}</span>
+  const ziel = istExtra(a.standardladen) ? `Liste ${EXTRA_NAME}` : 'Einkaufsliste';
+  return `<div class="zaehler liste${n ? ' aktiv' : ''}"><span class="zlbl">${n ? `Auf der ${ziel}:` : `Auf die ${ziel}:`}</span>
     <button class="iconbtn" data-liste="-1" aria-label="Weniger auf die Einkaufsliste" ${n ? '' : 'disabled'}>−</button>
     <span class="lzahl">${n}</span>
     <button class="iconbtn" data-liste="1" aria-label="Mehr auf die Einkaufsliste">+</button>${n ? '<span class="lstk">Stück</span>' : ''}</div>`;
@@ -1228,7 +1295,8 @@ function renderArtikel(main) {
   const vl = LISTEN.some(l => l[0] === S.vListe) ? S.vListe : 'vorrat';
   const haeufig = vl !== 'vorrat';   // ohne Bestand
   const anzahl = l => S.artikel.filter(a => listeVon(a) === l).length;
-  const arts = S.artikel.filter(a => listeVon(a) === vl && (!q || passtSuche(a.name + ' ' + (a.kategorie || '') + ' ' + (a.bemerkung || ''), sm)) && filterFn(S.filter)(a));
+  const arts = S.artikel.filter(a => listeVon(a) === vl && (!q || passtSuche(a.name + ' ' + (a.kategorie || '') + ' ' + (a.bemerkung || '') + ' ' + (a.kiste || ''), sm)) && filterFn(S.filter)(a));
+  const nachKiste = vl === 'vorrat' && S.vGruppe === 'kiste';
   const minZeigen = admin && store.get('einkauf-min-zeigen') !== 'nein';
   let html = (admin ? `<div class="chips" role="group" aria-label="Liste wählen">
       ${LISTEN.map(([k, t]) => `<button class="chip" data-vl="${k}" aria-pressed="${vl === k}">${t} (${anzahl(k)})</button>`).join('')}
@@ -1238,16 +1306,23 @@ function renderArtikel(main) {
       : haeufig ? 'Diese Artikel haben keinen Bestand und erscheinen nicht im Vorrat. Du findest sie beim Zusammenstellen der Einkaufsliste über «+ Hinzufügen». Im orangen Feld kannst du sie auch hier direkt auf die Liste setzen.'
       : admin ? `Bestand${minZeigen ? ' und Minimum' : ''} mit − / + anpassen. Im orangen Feld setzt + den Artikel mit der gewünschten Anzahl auf die Einkaufsliste. Für alles andere auf den Namen tippen.
       <button class="btn small" id="minUmschalten" style="margin-left:6px">${minZeigen ? 'Minimum ausblenden' : 'Minimum einblenden'}</button>` : 'Bestand mit − / + anpassen, wenn etwas aufgebraucht oder dazugekommen ist. Das wird sofort gespeichert.'}</p>`;
+  if (vl === 'vorrat') html += `<div class="chips" role="group" aria-label="Gruppieren">
+      <button class="chip" data-vg="kategorie" aria-pressed="${!nachKiste}">Nach Kategorie</button>
+      <button class="chip" data-vg="kiste" aria-pressed="${nachKiste}">Nach Kiste</button></div>`;
   if (admin && !q && !haeufig) html += unterMinBlock();
   if (!arts.length) html += `<div class="card"><div class="empty">${haeufig && !q ? `Noch keine Artikel unter «${esc(LISTEN.find(l => l[0] === vl)[1])}». Mit «Zuordnen …» verschiebst du Artikel hierher, oder lege mit «+ Neuer Artikel» einen an.` : 'Keine Artikel gefunden.'}</div></div>`;
-  const g = gruppiere(arts.sort((x, y) => katSort(x.kategorie, y.kategorie) || coll.compare(x.name, y.name)), a => a.kategorie || OHNE_KAT);
+  const OHNE_KISTE = 'Nicht in einer Kiste';
+  const g = nachKiste
+    ? gruppiere(arts.sort((x, y) => (!x.kiste - !y.kiste) || coll.compare(x.kiste || '', y.kiste || '') || coll.compare(x.name, y.name)), a => a.kiste || OHNE_KISTE)
+    : gruppiere(arts.sort((x, y) => katSort(x.kategorie, y.kategorie) || coll.compare(x.name, y.name)), a => a.kategorie || OHNE_KAT);
   for (const [kat, as] of g) {
-    html += `<h2>${esc(kat)} <span class="sum">${as.length}</span></h2><div class="card">`;
+    html += `<h2>${nachKiste && kat !== OHNE_KISTE ? '📦 ' : ''}${esc(kat)} <span class="sum">${as.length}</span></h2><div class="card">`;
     for (const a of as) {
       const unter = grund(a).grund === 'Nachkaufen';
       html += `<div class="row vorrat" data-id="${a.id}">
         <div class="main">${admin ? '<button class="linkish" data-edit>' : '<div>'}<div class="name">${esc(a.name)}</div>
           <div class="meta">${a.standardladen ? ladenPill(a.standardladen) : '<span class="tag warn">kein Standardladen</span>'}
+          ${a.kiste && !nachKiste ? ` <span class="tag kiste">${esc(a.kiste)}</span>` : ''}
           ${a.routine ? ` <span class="tag">Routine ${fmt(a.routine_menge)}/Wo</span>` : ''}${a.nur_aktion ? ' <span class="tag">nur Aktion</span>' : ''}
           ${haeufig ? '' : `<span class="tag warn" data-unter ${unter ? '' : 'hidden'}>unter Minimum</span>${!minZeigen ? ` <span class="tag grau">Min ${fmt(a.mindestbestand)}</span>` : ''}`}</div>${admin ? '</button>' : '</div>'}</div>
         <div class="zaehlerzeile">${haeufig ? '' : zaehler(a, 'bestand', 'Bestand') + (minZeigen ? zaehler(a, 'mindestbestand', 'Min') : '')}${admin ? listenZaehler(a) : ''}</div>
@@ -1281,6 +1356,7 @@ function renderArtikel(main) {
   });
   main.querySelectorAll('[data-unterplus]').forEach(b => b.onclick = () => unterMinAufListe([artById(+b.dataset.unterplus)]));
   const alle = $('#unterAlle'); if (alle) alle.onclick = () => unterMinAufListe(unterMinListe().filter(x => !x.aufListe).map(x => x.a));
+  main.querySelectorAll('[data-vg]').forEach(b => b.onclick = () => { S.vGruppe = b.dataset.vg; store.set('einkauf-v-gruppe', S.vGruppe); render(); });
   main.querySelectorAll('[data-vl]').forEach(b => b.onclick = () => { S.vListe = b.dataset.vl; S.suche = ''; window.scrollTo(0, 0); render(); });
   const zu = $('#zuordnen'); if (zu) zu.onclick = zuordnenDialog;
   const mu = $('#minUmschalten');
@@ -1349,6 +1425,9 @@ function artikelDialog(a, vorlage = {}, ausPosition = null, aufListe = false) {
       <div class="field"><label for="fBest">Bestand aktuell</label><input type="number" id="fBest" min="0" step="any" inputmode="decimal" value="${fmt(v.bestand).replace(',', '.')}"></div>
       <div class="field"><label for="fMin">Mindestbestand</label><input type="number" id="fMin" min="0" step="any" inputmode="decimal" value="${fmt(v.mindestbestand).replace(',', '.')}"></div>
     </div>
+    <div class="field" id="fKisteWrap"><label for="fKiste">Kiste / Lagerort</label><input type="text" id="fKiste" list="fKisten" value="${esc(v.kiste || '')}" placeholder="z. B. Kiste 3" autocomplete="off">
+      <datalist id="fKisten">${[...new Set(S.artikel.map(x => x.kiste).filter(Boolean))].sort(coll.compare).map(k => `<option value="${esc(k)}">`).join('')}</datalist>
+      <div class="hint">Leer lassen, wenn der Artikel nicht in einer Kiste ist.</div></div>
     <div class="field"><label for="fBem">Bemerkung</label><input type="text" id="fBem" value="${esc(v.bemerkung || '')}"></div>
     </div>
     ${neu && !ausPosition && !vonListe ? `<label class="opt" style="margin-top:4px"><input type="checkbox" id="fAufListe" ${aufListe ? 'checked' : ''}>Auch gleich auf die Einkaufsliste dieser Woche</label>` : ''}
@@ -1362,6 +1441,7 @@ function artikelDialog(a, vorlage = {}, ausPosition = null, aufListe = false) {
     const lv = ov.querySelector('input[name=vorrat]:checked')?.value, keine = lv === 'keine';
     rmWrap.style.display = ov.querySelector('input[name=routine]:checked')?.value === 'ja' ? '' : 'none';
     $('#fBestWrap', ov).style.display = lv === 'vorrat' ? '' : 'none';
+    $('#fKisteWrap', ov).style.display = lv === 'vorrat' ? '' : 'none';
     $('#fArtikelTeil', ov).style.display = keine ? 'none' : '';
     $('#fLaedenWrap', ov).style.display = keine ? 'none' : '';
     $('#fStdLbl', ov).textContent = keine ? 'Laden *' : 'Standardladen *';
@@ -1408,6 +1488,7 @@ function artikelDialog(a, vorlage = {}, ausPosition = null, aufListe = false) {
       nur_aktion: ov.querySelector('input[name=aktion]:checked').value === 'ja',
       routine: routineV === 'ja', routine_menge: routineV === 'ja' ? rm : null,
       bestand: best, mindestbestand: min, bemerkung: $('#fBem', ov).value.trim() || null,
+      kiste: lv === 'vorrat' ? ($('#fKiste', ov).value.trim() || null) : null,
       ...listeSetzen(lv),
     };
     $('#fOk', ov).disabled = true;
@@ -1441,11 +1522,11 @@ function artikelDialog(a, vorlage = {}, ausPosition = null, aufListe = false) {
 }
 
 function exportCsv() {
-  const kopf = ['Produkt', ...LAEDEN, 'Standardladen', 'Nur in Aktion', 'Routine', 'Routine-Menge / Woche', 'Bestand aktuell', 'Mindestbestand', 'Kategorie', 'Bemerkung', 'Liste'];
+  const kopf = ['Produkt', ...LAEDEN, 'Standardladen', 'Nur in Aktion', 'Routine', 'Routine-Menge / Woche', 'Bestand aktuell', 'Mindestbestand', 'Kategorie', 'Bemerkung', 'Liste', 'Kiste'];
   const zelle = v => { const s = v === null || v === undefined ? '' : String(v); return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const zeilen = S.artikel.slice().sort((x, y) => katSort(x.kategorie, y.kategorie) || coll.compare(x.name, y.name)).map(a => [
     a.name, ...LAEDEN.map(l => (a.laeden || []).includes(l) ? 'x' : ''), a.standardladen, a.nur_aktion ? 'ja' : 'nein', a.routine ? 'ja' : 'nein',
-    a.routine_menge, fmt(a.bestand), fmt(a.mindestbestand), a.kategorie, a.bemerkung, LISTEN.find(l => l[0] === listeVon(a))[1]]);
+    a.routine_menge, fmt(a.bestand), fmt(a.mindestbestand), a.kategorie, a.bemerkung, LISTEN.find(l => l[0] === listeVon(a))[1], a.kiste]);
   const csv = '﻿' + [kopf, ...zeilen].map(r => r.map(zelle).join(';')).join('\r\n');
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
@@ -1599,7 +1680,7 @@ async function startMitSitzung(session, perLink) {
 }
 
 /* Menü oben rechts */
-const APP_VERSION = '2026-11-26d';
+const APP_VERSION = '2026-11-27a';
 function menue() {
   const admin = S.profil && S.profil.rolle === 'admin';
   const ov = dialog(`<h2>Menü</h2>
