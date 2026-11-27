@@ -400,18 +400,19 @@ const listeVon = a => (a && a.liste) || (a && a.im_vorrat === false ? 'haeufig' 
 const imVorrat = a => !!a && listeVon(a) === 'vorrat';
 const listeSetzen = l => ({ liste: l, im_vorrat: l === 'vorrat' });   // alte Spalte im_vorrat bleibt stimmig
 // Routine kommt erst ab dem Montag nach Start der Liste dazu (Liste am Donnerstag abgeschlossen → Routine ab Montag).
-// Davor gilt für Routineartikel nur «Nachkaufen», wenn sie unter dem Minimum sind.
+// Artikel unter dem Minimum kommen NICHT automatisch auf den Wocheneinkauf (nur auf «Deutschland & Co.»); sie stehen oben im Vorrat («Unter Mindestbestand») zum Hinzufügen.
 function routineAb() {
   const d = new Date((S.einkauf && S.einkauf.erstellt_am) || Date.now());
   d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + (8 - d.getDay()) % 7);
   return d;
 }
 const routineAktiv = () => Date.now() >= routineAb().getTime();
+const knapp = a => imVorrat(a) && isNum(a.bestand) && isNum(a.mindestbestand) && a.bestand <= a.mindestbestand;
 // Grundmenge ohne Wochenanpassung
 function grund(a) {
   if (a.routine && routineAktiv()) return { menge: a.routine_menge || 0, grund: 'Routine' };
-  if (imVorrat(a) && isNum(a.bestand) && isNum(a.mindestbestand) && a.bestand <= a.mindestbestand)
-    return { menge: a.mindestbestand - a.bestand + 1, grund: 'Nachkaufen' };
+  // Nur die separate Liste «Deutschland & Co.» füllt sich weiterhin automatisch mit knappen Artikeln
+  if (knapp(a) && istExtra(a.standardladen)) return { menge: a.mindestbestand - a.bestand + 1, grund: 'Nachkaufen' };
   return { menge: 0, grund: '' };
 }
 // Berechnet alle Zeilen der aktuellen Liste
@@ -425,7 +426,7 @@ function berechneListe() {
     if (p && p.aufnehmen === false) { if (g.menge > 0 || a.nur_aktion) entfernt.push(item); continue; }
     const aufgenommen = p && (p.aufnehmen === true || (a.nur_aktion && p.in_aktion));
     if (a.nur_aktion && !aufgenommen) { aktion.push(item); continue; }
-    if (aufgenommen) { item.grund = item.grund || (a.nur_aktion ? 'Aktion' : 'Zusätzlich'); if (item.menge < 1) item.menge = 1; liste.push(item); continue; }
+    if (aufgenommen) { item.grund = item.grund || (a.nur_aktion ? 'Aktion' : knapp(a) ? 'Nachkaufen' : 'Zusätzlich'); if (item.menge < 1) item.menge = 1; liste.push(item); continue; }
     if (menge > 0) liste.push(item);
   }
   for (const p of S.pos.filter(p => !p.artikel_id)) {
@@ -538,7 +539,7 @@ function renderEinkaufen(main) {
   if (admin) html += `<input class="search" id="ekSuche" placeholder="Produkt suchen und auf die Liste setzen …" value="${esc(S.ekSuche)}" autocomplete="off" style="margin-top:6px">
     ${eq ? `<div id="ekErg" class="card" style="margin-top:8px"></div><p style="margin:6px 0 0;text-align:right"><button class="btn small" id="ekLeeren">Suche schliessen</button></p>` : ''}`;
   html += `<div class="chips" role="group" aria-label="Liste wählen">${reiter.map(([k, t]) => `<button class="chip" data-r="${esc(k)}" aria-pressed="${S.ekLaden === k}">${esc(t)} (${liste.filter(i => k === 'alle' || i.laden === k).length})</button>`).join('')}</div>`;
-  if (!sichtbar.length) html += `<div class="card"><div class="empty">${extra ? 'Nichts auf dieser Liste. Artikel aus Deutschland, Apotheke, Online oder von Jürg erscheinen hier automatisch, wenn sie unter dem Minimum sind, oder über «+ Hinzufügen».' : admin ? 'Noch nichts auf der Liste. Routineartikel und Artikel unter dem Minimum erscheinen automatisch. Mit «+ Hinzufügen» oder im Reiter Aktionen kommt mehr dazu.' : 'Keine Artikel auf dieser Liste.'}</div></div>`;
+  if (!sichtbar.length) html += `<div class="card"><div class="empty">${extra ? 'Nichts auf dieser Liste. Artikel aus Deutschland, Apotheke, Online oder von Jürg erscheinen hier automatisch, wenn sie unter dem Minimum sind, oder über «+ Hinzufügen».' : admin ? 'Noch nichts auf der Liste. Routineartikel erscheinen ab Montag automatisch. Was knapp ist, steht oben im Vorrat unter «Unter Mindestbestand». Mit «+ Hinzufügen» oder im Reiter Aktionen kommt mehr dazu.' : 'Keine Artikel auf dieser Liste.'}</div></div>`;
   const g = gruppiere(sichtbar, i => i.laden);
   for (const l of LAEDEN.concat([OHNE_LADEN])) {
     const its = g.get(l); if (!its) continue;
@@ -894,7 +895,7 @@ function abschliessenDialog() {
       <p style="margin:4px 0"><button class="btn small" id="aAlle">Alle</button> <button class="btn small" id="aKeine">Keine</button></p>
       <div class="card" style="max-height:40vh;overflow:auto">${offeneItems.map((i, n) => `<label class="row" style="cursor:pointer"><input type="checkbox" data-ueb="${n}" checked style="width:20px;height:20px;margin-right:10px">
         <div class="main"><div class="name">${esc(i.name)}</div><div class="meta">${fmt(i.menge)} × · ${ladenPill(i.laden)}${i.p && i.p.nicht_erhaeltlich ? ' <span class="tag warn">nicht erhältlich</span>' : ''}</div></div></label>`).join('')}</div>
-      <p class="sum">Was nicht übertragen wird: Vorratsartikel unter dem Minimum kommen trotzdem wieder auf die Liste, Routineartikel ab Montag.</p></div>` : ''}
+      <p class="sum">Routineartikel kommen ab Montag ohnehin wieder. Was knapp ist, steht oben im Vorrat unter «Unter Mindestbestand».</p></div>` : ''}
     <div class="actions"><button class="btn" data-close>Abbrechen</button><button class="btn primary" id="aOk">Abschliessen</button></div>`);
   const boxen = [...ov.querySelectorAll('[data-ueb]')];
   if (boxen.length) { $('#aAlle', ov).onclick = () => boxen.forEach(b => b.checked = true); $('#aKeine', ov).onclick = () => boxen.forEach(b => b.checked = false); }
@@ -1211,7 +1212,7 @@ const FILTER = [
 function filterFn(f) {
   return {
     alle: () => true, routine: a => a.routine, aktion: a => a.nur_aktion,
-    ohneBestand: a => !isNum(a.bestand), unterMin: a => grund(a).grund === 'Nachkaufen',
+    ohneBestand: a => !isNum(a.bestand), unterMin: a => knapp(a),
     ohneKat: a => !a.kategorie, ohneLaden: a => !a.standardladen,
   }[f];
 }
@@ -1235,7 +1236,7 @@ function zaehlerSpeichern(a, feld, wert, row) {
 }
 function aktualisiereZeile(row, a) {
   row.querySelectorAll('.zaehler[data-feld]').forEach(z => { const inp = $('input', z); if (document.activeElement !== inp) inp.value = fmt(a[z.dataset.feld]).replace(',', '.'); });
-  const t = $('[data-unter]', row); if (t) t.hidden = grund(a).grund !== 'Nachkaufen' || a.routine;
+  const t = $('[data-unter]', row); if (t) t.hidden = !knapp(a);
 }
 
 // Artikel unter dem Mindestbestand (nur im Vorrat angezeigt)
@@ -1318,7 +1319,7 @@ function renderArtikel(main) {
   for (const [kat, as] of g) {
     html += `<h2>${nachKiste && kat !== OHNE_KISTE ? '📦 ' : ''}${esc(kat)} <span class="sum">${as.length}</span></h2><div class="card">`;
     for (const a of as) {
-      const unter = grund(a).grund === 'Nachkaufen';
+      const unter = knapp(a);
       html += `<div class="row vorrat" data-id="${a.id}">
         <div class="main">${admin ? '<button class="linkish" data-edit>' : '<div>'}<div class="name">${esc(a.name)}</div>
           <div class="meta">${a.standardladen ? ladenPill(a.standardladen) : '<span class="tag warn">kein Standardladen</span>'}
@@ -1680,7 +1681,7 @@ async function startMitSitzung(session, perLink) {
 }
 
 /* Menü oben rechts */
-const APP_VERSION = '2026-11-27a';
+const APP_VERSION = '2026-11-27b';
 function menue() {
   const admin = S.profil && S.profil.rolle === 'admin';
   const ov = dialog(`<h2>Menü</h2>
